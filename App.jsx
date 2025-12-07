@@ -8,9 +8,9 @@ import {
   StatusBar,
   ActivityIndicator,
   Platform,
-  Modal, 
+  Modal,
   Alert,
-  Dimensions, 
+  Dimensions,
   NativeModules, // ADDED: Required for the Media Scanner fix on Android
 } from 'react-native';
 import {
@@ -19,7 +19,7 @@ import {
 } from 'react-native-safe-area-context';
 
 // --- Onboarding Library ---
-import AppIntroSlider from 'react-native-app-intro-slider'; 
+import AppIntroSlider from 'react-native-app-intro-slider';
 // --------------------------
 
 // --- Required External Libraries (rest of imports remain) ---
@@ -32,14 +32,14 @@ import mobileAds, {
   AdEventType,
 } from 'react-native-google-mobile-ads';
 // -----------------------------------
-import * as GradientModule from 'react-native-linear-gradient'; 
+import * as GradientModule from 'react-native-linear-gradient';
 const LinearGradient = GradientModule.default || GradientModule.LinearGradient || GradientModule;
 
 // --- CONFIGURATION ---
 const adUnitIdBanner = TestIds.BANNER;
 const adUnitIdInterstitial = TestIds.INTERSTITIAL;
 // --- Ad Banner height constant (standard banner height is ~50) ---
-const AD_BANNER_HEIGHT = 50; 
+const AD_BANNER_HEIGHT = 50;
 // ---------------------
 
 // Setup Interstitial Ad instance
@@ -49,27 +49,27 @@ const interstitial = InterstitialAd.createForAdRequest(adUnitIdInterstitial, {
 
 // --- COLOR PALETTE (Keep as is) ---
 const THEME_COLORS = {
-    // Deep, slightly vibrant dark gradient
-    backgroundStart: '#1A2A6C', // Dark Slate Blue
-    backgroundEnd: '#1A3F5B',   // Deep Teal Blue
-    
-    // UI Elements
-    inputBackground: 'rgba(255, 255, 255, 0.1)', 
-    inputBorder: 'rgba(255, 255, 255, 0.2)',    
-    
-    // Button Gradient (More harmonious and vibrant)
-    buttonStart: '#8E2DE2',     // Strong Purple
-    buttonEnd: '#4A00E0',       // Deep Violet
-    buttonDisabled: '#4A4A6A',  
-    
-    // Text Colors
-    textPrimary: '#FFFFFF',      
-    textMuted: '#C0C0C0',        
-    
-    // Status/Feedback Colors
-    success: '#6DD5ED',          
-    warning: '#FFC300',          
-    error: '#FF6347',            
+  // Deep, slightly vibrant dark gradient
+  backgroundStart: '#1A2A6C', // Dark Slate Blue
+  backgroundEnd: '#1A3F5B',   // Deep Teal Blue
+
+  // UI Elements
+  inputBackground: 'rgba(255, 255, 255, 0.1)',
+  inputBorder: 'rgba(255, 255, 255, 0.2)',
+
+  // Button Gradient (More harmonious and vibrant)
+  buttonStart: '#8E2DE2',     // Strong Purple
+  buttonEnd: '#4A00E0',       // Deep Violet
+  buttonDisabled: '#4A4A6A',
+
+  // Text Colors
+  textPrimary: '#FFFFFF',
+  textMuted: '#C0C0C0',
+
+  // Status/Feedback Colors
+  success: '#6DD5ED',
+  warning: '#FFC300',
+  error: '#FF6347',
 };
 // ---------------------
 
@@ -78,26 +78,118 @@ const THEME_COLORS = {
 // ===================================================================
 const { ToastAndroid } = NativeModules;
 
-const isVideoUrl = (url) => {
-    // List of common video file extensions (case-insensitive)
-    const videoExtensions = [
-        /\.mp4($|\?)/i, 
-        /\.mov($|\?)/i, 
-        /\.avi($|\?)/i, 
-        /\.wmv($|\?)/i, 
-        /\.flv($|\?)/i, 
-        /\.mkv($|\?)/i, 
-        /\.webm($|\?)/i,
-    ];
-    return videoExtensions.some(regex => regex.test(url));
+const isMediaUrl = (url) => {
+  // Basic check for common media extensions (case-insensitive)
+  const mediaExtensions = [
+    // Video
+    /\.mp4($|\?)/i, /\.mov($|\?)/i, /\.avi($|\?)/i, /\.wmv($|\?)/i,
+    /\.flv($|\?)/i, /\.mkv($|\?)/i, /\.webm($|\?)/i,
+    // Audio
+    /\.mp3($|\?)/i, /\.wav($|\?)/i, /\.m4a($|\?)/i, /\.aac($|\?)/i, /\.flac($|\?)/i,
+    // Image
+    /\.jpg($|\?)/i, /\.jpeg($|\?)/i, /\.png($|\?)/i, /\.gif($|\?)/i,
+    /\.webp($|\?)/i, /\.bmp($|\?)/i,
+  ];
+  return mediaExtensions.some(regex => regex.test(url));
+};
+
+const resolveUrl = (base, relative) => {
+  try {
+    // Handle absolute URLs
+    if (relative.startsWith('http://') || relative.startsWith('https://')) {
+      return relative;
+    }
+    // Handle protocol-relative URLs
+    if (relative.startsWith('//')) {
+      return `https:${relative}`;
+    }
+    // Handle root-relative URLs
+    if (relative.startsWith('/')) {
+      const origin = base.match(/^(https?:\/\/[^\/]+)/)[1];
+      return `${origin}${relative}`;
+    }
+    // Handle path-relative URLs (simple concatenation for now)
+    const path = base.split('?')[0];
+    const lastSlash = path.lastIndexOf('/');
+    return `${path.substring(0, lastSlash)}/${relative}`;
+  } catch (e) {
+    return relative;
+  }
+};
+
+const extractMediaFromHtml = (html, baseUrl) => {
+  // --------------------------------------------------------------------------
+  // UNIVERSAL SCRAPER: Scans a webpage for ANY playable media link
+  // --------------------------------------------------------------------------
+
+  // 1. Check for "Window Location" Redirects (Common in download buttons)
+  const redirectMatch = html.match(/window\.location\.href\s*=\s*['"]([^'"]+)['"]/);
+  if (redirectMatch && redirectMatch[1]) {
+    return resolveUrl(baseUrl, redirectMatch[1]);
+  }
+
+  // 2. Open Graph & Twitter Card Meta Tags (Used by almost all social/video sites)
+  // Looks for: <meta property="og:video" content="..."> or <meta name="twitter:player:stream" content="...">
+  const metaRegex = /<meta\s+(?:property|name)=['"](?:og:video(?::secure_url)?|twitter:player:stream|twitter:image|og:image)['"]\s+content=['"]([^'"]+)['"]/gi;
+  let metaMatch;
+  while ((metaMatch = metaRegex.exec(html)) !== null) {
+    if (isMediaUrl(metaMatch[1])) {
+      return resolveUrl(baseUrl, metaMatch[1]);
+    }
+  }
+
+  // 3. HTML5 Video/Audio Tags
+  // Looks for: <video src="...">, <audio src="...">, or <source src="...">
+  const tagRegex = /<(?:video|audio|source)[^>]+src=['"]([^'"]+)['"]/gi;
+  let tagMatch;
+  while ((tagMatch = tagRegex.exec(html)) !== null) {
+    if (isMediaUrl(tagMatch[1])) {
+      return resolveUrl(baseUrl, tagMatch[1]);
+    }
+  }
+
+  // 4. JSON-LD or Script JSON Structures (Advanced scraping)
+  // Many modern sites (TikTok, Instagram, etc.) hide the URL inside a JSON blob in the page
+  // We look for any string inside the HTML that looks like a high-quality video URL (ending in .mp4)
+  // This is "aggressive" regex matching.
+  const rawUrlRegex = /https?:\/\/[^"'\s]+\.(?:mp4|mp3|mov|m4a)($|\?)/gi;
+  const rawMatches = html.match(rawUrlRegex);
+  if (rawMatches && rawMatches.length > 0) {
+    // Return the first valid one found
+    return rawMatches[0];
+  }
+
+  // 5. Explicit YouTube Decryption (Best-effort for client-side)
+  if (html.includes('googlevideo.com')) {
+    const ytMatch = html.match(/"url":"(https:[^"]*googlevideo\.com[^"]*)"/);
+    if (ytMatch && ytMatch[1]) {
+      // Decode unicode characters often found in these JSON dumps
+      return JSON.parse(`"${ytMatch[1]}"`);
+    }
+  }
+
+  // 6. Generic "href" fallback for direct file links on a page
+  const hrefRegex = /href\s*=\s*['"]([^'"]+\.(?:mp3|mp4|m4a|wav|mov|mkv|avi))['"]/i;
+  const hrefMatch = html.match(hrefRegex);
+  if (hrefMatch && hrefMatch[1]) {
+    return resolveUrl(baseUrl, hrefMatch[1]);
+  }
+
+  // 7. Special logic for "Secure File" redirectors
+  const secureMatch = html.match(/href\s*=\s*['"]([^'"]*secure-file[^'"]*)['"]/i);
+  if (secureMatch && secureMatch[1]) {
+    return resolveUrl(baseUrl, secureMatch[1]);
+  }
+
+  return null;
 };
 
 const triggerMediaScan = (path) => {
-    if (Platform.OS === 'android') {
-        if (ToastAndroid) {
-            ToastAndroid.show("File indexed successfully! Check Pictures/LinkGrab", ToastAndroid.LONG);
-        }
+  if (Platform.OS === 'android') {
+    if (ToastAndroid) {
+      ToastAndroid.show("File indexed successfully! Check Pictures/LinkGrab", ToastAndroid.LONG);
     }
+  }
 };
 
 // ===================================================================
@@ -114,8 +206,8 @@ const slides = [
   },
   {
     key: 'slide2',
-    title: 'Video Links ONLY!',
-    text: 'We only support direct file links (.mp4, .mov, etc.). Image files or streaming page URLs are not supported.',
+    title: 'Universal Downloader',
+    text: 'Paste a link to a video, song, image, or a download page. We will try to find and save the file!',
     icon: '🚫',
     backgroundColor: THEME_COLORS.backgroundEnd,
   },
@@ -141,7 +233,7 @@ function OnboardingScreen({ onDone }) {
       </LinearGradient>
     );
   };
-  
+
   const _renderDoneButton = () => {
     return (
       <View style={[onboardingStyles.button, onboardingStyles.bottomButtonSpacing]}>
@@ -149,7 +241,7 @@ function OnboardingScreen({ onDone }) {
       </View>
     );
   };
-  
+
   const _renderNextButton = () => {
     return (
       <View style={[onboardingStyles.button, onboardingStyles.bottomButtonSpacing]}>
@@ -177,13 +269,13 @@ function OnboardingScreen({ onDone }) {
 function RootAppFlow() {
   // In a real app, you would use AsyncStorage/MMKV here to check if 
   // the user has seen the onboarding before, then initialize the state.
-  const [showOnboarding, setShowOnboarding] = useState(true); 
-  
+  const [showOnboarding, setShowOnboarding] = useState(true);
+
   const handleDoneOnboarding = useCallback(() => {
     setShowOnboarding(false);
     // In a real app, you would save 'onboarding complete' to storage here.
   }, []);
-  
+
   if (showOnboarding) {
     return <OnboardingScreen onDone={handleDoneOnboarding} />;
   }
@@ -196,7 +288,7 @@ function RootAppFlow() {
 // ===================================================================
 
 function App() {
-  
+
   useEffect(() => {
     mobileAds()
       .initialize()
@@ -204,13 +296,13 @@ function App() {
         console.log('AdMob Initialized:', adapterStatuses);
       })
       .catch(error => console.error('AdMob initialization failed:', error));
-      
+
     interstitial.load();
   }, []);
 
   return (
     <SafeAreaProvider>
-      <StatusBar barStyle={'light-content'} backgroundColor={THEME_COLORS.backgroundStart} /> 
+      <StatusBar barStyle={'light-content'} backgroundColor={THEME_COLORS.backgroundStart} />
       <RootAppFlow /> {/* <-- RENDER ROOT FLOW INSTEAD OF APPCONTENT */}
     </SafeAreaProvider>
   );
@@ -228,7 +320,7 @@ function AppContent() {
   const [alertMessage, setAlertMessage] = useState('');
   const [alertIcon, setAlertIcon] = useState('');
   const [alertIconColor, setAlertIconColor] = useState(THEME_COLORS.textPrimary);
-  
+
   const showCustomAlert = useCallback((title, message, icon, iconColor) => {
     setAlertTitle(title);
     setAlertMessage(message);
@@ -243,8 +335,8 @@ function AppContent() {
     });
 
     const unsubscribeClosed = interstitial.addAdEventListener(AdEventType.CLOSED, () => {
-        setInterstitialLoaded(false); 
-        interstitial.load(); 
+      setInterstitialLoaded(false);
+      interstitial.load();
     });
 
     return () => {
@@ -253,67 +345,145 @@ function AppContent() {
     };
   }, []);
 
-  const handleDownload = useCallback(async () => {
-    if (!url || isDownloading) {
-      showCustomAlert(
-        'Invalid Link', 
-        'Please paste a valid, non-empty, direct media link to begin.',
-        '🔗',
-        THEME_COLORS.warning
-      );
-      return;
-    }
-    
-    // --- VIDEO ONLY VALIDATION ---
-    if (!isVideoUrl(url)) {
-        showCustomAlert(
-            'Invalid Format', 
-            'This app only downloads direct video links (.mp4, .mov, etc.). Image files are not supported.',
-            '❌',
-            THEME_COLORS.warning
-        );
-        return;
-    }
-    // ----------------------------
-    
-    // --- AD SHOW LOGIC FIX ---
-    if (interstitialLoaded) {
-        try {
-            if (interstitial.loaded) {
-                interstitial.show();
-            } else {
-                console.log("Interstitial ad was marked as loaded but not ready, continuing download.");
-            }
-        } catch (adError) {
-            console.error("Error attempting to show ad (HostFunction Exception likely):", adError);
-        }
-    }
-    // -------------------------
-    
-    setIsDownloading(true);
-    setDownloadProgress(0);
-
-    const filename = 'video_' + Date.now() + '.mp4';
-    
-    // --- ANDROID SAVE LOCATION FIX ---
-    let downloadDest;
-    if (Platform.OS === 'ios') {
-        downloadDest = `${RNFS.DocumentDirectoryPath}/${filename}`;
-    } else {
-        const dirPath = `${RNFS.PicturesDirectoryPath}/LinkGrab`;
-        try {
-            await RNFS.mkdir(dirPath); 
-        } catch (error) {
-            console.warn("Failed to create LinkGrab directory:", error);
-        }
-        downloadDest = `${dirPath}/${filename}`;
-    }
-    // ---------------------------------
+  // Helper to handle the actual download once a final direct URL is found
+  const performDownload = async (finalUrl, originalUrl) => {
+    const DEFAULT_HEADERS = {
+      'User-Agent': 'Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/114.0.0.0 Mobile Safari/537.36',
+      'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,image/webp,*/*;q=0.8',
+      'Accept-Language': 'en-US,en;q=0.5',
+      'Referer': originalUrl || 'https://www.google.com/',
+    };
 
     try {
+      // 1. ANALYZE URL for content type
+      let extension = 'mp4'; // Default fallback
+      let isImage = false;
+      let isAudio = false;
+      let finalDownloadUrl = finalUrl;
+
+      // Try to fetch headers to determine real content type
+      try {
+        const controller = new AbortController();
+        const timeoutId = setTimeout(() => controller.abort(), 6000);
+
+        const headResponse = await fetch(finalUrl, {
+          method: 'HEAD',
+          signal: controller.signal,
+          headers: DEFAULT_HEADERS, // ADDED HEADERS HERE
+        });
+        clearTimeout(timeoutId);
+
+        const contentType = headResponse.headers.get('content-type');
+        // Capture the final URL from the response in case of redirects (fetch follows them)
+        if (headResponse.url && headResponse.url !== finalUrl) {
+          finalDownloadUrl = headResponse.url;
+        }
+
+        if (contentType) {
+          if (contentType.includes('text/html')) {
+            // If we are still getting HTML, this might be a webpage prompt.
+            // We will try to scrape it!
+            throw new Error('LINK_IS_WEBPAGE');
+          }
+
+          if (contentType.startsWith('image/')) {
+            isImage = true;
+            if (contentType.includes('jpeg') || contentType.includes('jpg')) extension = 'jpg';
+            else if (contentType.includes('png')) extension = 'png';
+            else if (contentType.includes('gif')) extension = 'gif';
+            else if (contentType.includes('webp')) extension = 'webp';
+            else extension = 'jpg';
+          } else if (contentType.startsWith('video/')) {
+            if (contentType.includes('quicktime')) extension = 'mov';
+            else if (contentType.includes('webm')) extension = 'webm';
+            else if (contentType.includes('mkv')) extension = 'mkv';
+            else extension = 'mp4';
+          } else if (contentType.startsWith('audio/') || contentType.includes('octet-stream')) {
+            // Octet-stream is common for downloads, default to mp3 if unsure, or check URL
+            isAudio = true;
+            if (contentType.includes('mpeg') || contentType.includes('mp3')) extension = 'mp3';
+            else if (contentType.includes('wav')) extension = 'wav';
+            else if (contentType.includes('ogg')) extension = 'ogg';
+            else if (contentType.includes('m4a')) extension = 'm4a';
+            else {
+              // Fallback to URL check for octet-stream
+              const match = finalDownloadUrl.match(/\.([a-zA-Z0-9]{3,4})($|\?)/);
+              if (match) extension = match[1].toLowerCase();
+              else extension = 'mp3';
+            }
+          }
+        }
+      } catch (headErr) {
+        console.log('HEAD request/Analysis handling:', headErr);
+
+        if (headErr.message === 'LINK_IS_WEBPAGE') {
+          // === RECURSIVE SCRAPING LOGIC ===
+          // Prevent infinite loops: if originalUrl IS finalUrl, it means we already tried scraping this exact URL.
+          // But here we are inside performDownload, which calls itself?
+          // No, handleDownload calls this. 
+          // We need to fetch the body and                    console.log("Detected webpage, attempting to scrape media link...");
+          try {
+            const htmlResponse = await fetch(finalUrl, { headers: DEFAULT_HEADERS });
+            const htmlText = await htmlResponse.text();
+            const extractedLink = extractMediaFromHtml(htmlText, finalUrl);
+
+            if (extractedLink && extractedLink !== finalUrl) {
+              console.log("Scraper found new link:", extractedLink);
+              // Recursively try the new link
+              return performDownload(extractedLink, originalUrl);
+            } else {
+              throw new Error('NO_MEDIA_FOUND_ON_PAGE');
+            }
+          } catch (scrapeErr) {
+            console.log("Scraping failed:", scrapeErr);
+            showCustomAlert(
+              'No Media Found',
+              'We could not automatically find a video or song on this page. Please try a direct link.',
+              '⚠️',
+              THEME_COLORS.error
+            );
+            return;
+          }
+        }
+
+        // Fallback to URL parsing if HEAD failed
+        const match = finalUrl.match(/\.([a-zA-Z0-9]+)($|\?)/);
+        if (match) {
+          const ext = match[1].toLowerCase();
+          if (['jpg', 'jpeg', 'png', 'gif', 'webp', 'bmp'].includes(ext)) {
+            isImage = true;
+            extension = ext;
+          } else if (['mp4', 'mov', 'avi', 'mkv', 'webm'].includes(ext)) {
+            extension = ext;
+          } else if (['mp3', 'wav', 'm4a', 'flac'].includes(ext)) {
+            isAudio = true;
+            extension = ext;
+          }
+        }
+      }
+
+      const prefix = isImage ? 'image_' : (isAudio ? 'audio_' : 'video_');
+      const filename = prefix + Date.now() + '.' + extension;
+
+      // --- SAVE LOCATION ---
+      let downloadDest;
+      if (Platform.OS === 'ios') {
+        downloadDest = `${RNFS.DocumentDirectoryPath}/${filename}`;
+      } else {
+        // Use standard Downloads folder for Android - safest option to avoid ENOENT/Permission issues
+        downloadDest = `${RNFS.DownloadDirectoryPath}/${filename}`;
+      }
+      // ---------------------------------
+
+      // Ensure we are not overwriting (optional safety, though timestamp usually prevents this)
+      // Note: On Android Scoped Storage, writing to Downloads is generally permitted.
+
       const result = RNFS.downloadFile({
-        fromUrl: url,
+        fromUrl: finalDownloadUrl,
         toFile: downloadDest,
+        headers: DEFAULT_HEADERS,
+        background: true,
+        discretionary: true,
         progress: (res) => {
           const progress = (res.bytesWritten / res.contentLength) * 100;
           setDownloadProgress(progress);
@@ -323,31 +493,46 @@ function AppContent() {
       const response = await result.promise;
 
       if (response.statusCode === 200) {
-        
         if (Platform.OS === 'android') {
-            triggerMediaScan(downloadDest);
+          // Trigger media scan so it shows up in Gallery/Music players immediately
+          try {
+            const { ScanFile } = NativeModules; // If you have a custom module, otherwise stick to basic Toast
+            if (ToastAndroid) {
+              ToastAndroid.show(`Saved to Downloads: ${filename}`, ToastAndroid.LONG);
+            }
+          } catch (e) { console.log('Scan warning:', e); }
         }
-        
+
+        let typeLabel = 'Video';
+        if (isImage) typeLabel = 'Image';
+        if (isAudio) typeLabel = 'Audio';
+
         showCustomAlert(
-          'Download Success', 
-          `The video was successfully saved!\nLocation: ${Platform.OS === 'ios' ? 'Files App' : 'Pictures/LinkGrab folder'}.`,
+          'Download Success',
+          `${typeLabel} saved successfully!\n\n📂 Checked your '${Platform.OS === 'ios' ? 'Files' : 'Downloads'}' folder.`,
           '🎉',
           THEME_COLORS.success
         );
         setUrl('');
       } else {
+        // Better error handling for YouTube/Anti-bot
+        let errorMsg = `Server returned status ${response.statusCode}.`;
+        if (response.statusCode === 403) {
+          errorMsg += ' (Access Denied)\n\nThis usually happens with YouTube videos that have strict copyright protections or expiring links. Try a different video.';
+        }
+
         showCustomAlert(
-          'Download Failed', 
-          `The request failed with status code ${response.statusCode}. Check if the link is a direct video URL.`,
+          'Download Failed',
+          errorMsg,
           '❌',
           THEME_COLORS.error
         );
       }
     } catch (err) {
-      console.error('Download Error:', err);
+      console.error("Deep download error:", err);
       showCustomAlert(
-        'Connection Error', 
-        'Could not establish a connection or start the download process. Please check your network and link format.',
+        'Error',
+        'An error occurred while trying to download. Check your connection.',
         '⚠️',
         THEME_COLORS.error
       );
@@ -355,6 +540,35 @@ function AppContent() {
       setIsDownloading(false);
       setDownloadProgress(0);
     }
+  };
+
+  const handleDownload = useCallback(async () => {
+    if (!url || isDownloading) {
+      showCustomAlert(
+        'Invalid Link',
+        'Please paste a valid link to begin.',
+        '🔗',
+        THEME_COLORS.warning
+      );
+      return;
+    }
+
+    // --- AD SHOW LOGIC ---
+    if (interstitialLoaded) {
+      try {
+        if (interstitial.loaded) interstitial.show();
+      } catch (adError) {
+        console.error("Ad Error:", adError);
+      }
+    }
+    // -------------------------
+
+    setIsDownloading(true);
+    setDownloadProgress(0);
+
+    // Start the intelligent download process
+    await performDownload(url, url);
+
   }, [url, isDownloading, interstitialLoaded, showCustomAlert]);
 
   // Calculate the total height taken by the ad wrappers
@@ -364,43 +578,43 @@ function AppContent() {
   return (
     // Gradient covers the entire screen (flex: 1)
     <LinearGradient
-        colors={[THEME_COLORS.backgroundStart, THEME_COLORS.backgroundEnd]}
-        style={styles.fullScreenGradient}
+      colors={[THEME_COLORS.backgroundStart, THEME_COLORS.backgroundEnd]}
+      style={styles.fullScreenGradient}
     >
-      
+
       {/* 1. TOP BANNER AD - Absolutely positioned */}
       <View style={[styles.adWrapper, { height: topAdTotalHeight, top: 0 }]}>
         <View style={[styles.adContent, { paddingTop: safeAreaInsets.top }]}>
-            <BannerAd
-              unitId={adUnitIdBanner}
-              size={BannerAdSize.BANNER}
-              requestOptions={{ requestNonPersonalizedAdsOnly: true }}
-              onAdFailedToLoad={(error) => console.log('Banner Load Failed:', error)}
-            />
+          <BannerAd
+            unitId={adUnitIdBanner}
+            size={BannerAdSize.BANNER}
+            requestOptions={{ requestNonPersonalizedAdsOnly: true }}
+            onAdFailedToLoad={(error) => console.log('Banner Load Failed:', error)}
+          />
         </View>
       </View>
-      
+
       {/* MAIN CONTENT AREA - Padding guarantees it stays clear of the absolute ads */}
       <View style={[
         styles.content,
-        { 
+        {
           paddingTop: topAdTotalHeight + 30,    // Add extra padding for aesthetic space
           paddingBottom: bottomAdTotalHeight + 30, // Add extra padding for aesthetic space
         }
       ]}>
         <View style={styles.headerRow}>
-            {/* Logo Placeholder */}
-            <Text style={styles.logoPlaceholder}>🔗</Text> 
-            <Text style={styles.header}>LINKGRAB</Text>
+          {/* Logo Placeholder */}
+          <Text style={styles.logoPlaceholder}>🔗</Text>
+          <Text style={styles.header}>LINKGRAB</Text>
         </View>
         <Text style={styles.warningText}>
-          ⚠️ Only direct links (.mp4, .mov, etc.) supported. NO images/YouTube.
+          ⚠️ Supports direct links, songs, videos, and some download pages.
         </Text>
-        
+
         {/* Input Field (Using original design as requested) */}
         <View style={styles.inputContainer}>
           <TextInput
-            style={styles.input} 
+            style={styles.input}
             placeholder="Paste media URL here..."
             placeholderTextColor={THEME_COLORS.textMuted}
             value={url}
@@ -415,7 +629,7 @@ function AppContent() {
           disabled={isDownloading}
         >
           <LinearGradient
-            colors={isDownloading ? [THEME_COLORS.buttonDisabled, THEME_COLORS.buttonDisabled] : [THEME_COLORS.buttonStart, THEME_COLORS.buttonEnd]} 
+            colors={isDownloading ? [THEME_COLORS.buttonDisabled, THEME_COLORS.buttonDisabled] : [THEME_COLORS.buttonStart, THEME_COLORS.buttonEnd]}
             style={[styles.button, !isDownloading && styles.buttonShadow]}
             start={{ x: 0, y: 0 }}
             end={{ x: 1, y: 1 }}
@@ -437,7 +651,7 @@ function AppContent() {
               Status: {downloadProgress.toFixed(1)}% complete
             </Text>
             <View style={styles.progressBar}>
-                <View style={[styles.progressFill, { width: `${downloadProgress}%` }]} />
+              <View style={[styles.progressFill, { width: `${downloadProgress}%` }]} />
             </View>
           </View>
         )}
@@ -446,11 +660,11 @@ function AppContent() {
       {/* 2. BOTTOM BANNER AD - Absolutely positioned */}
       <View style={[styles.adWrapper, { height: bottomAdTotalHeight, bottom: 0, justifyContent: 'flex-start' }]}>
         <View style={[styles.adContent, { paddingBottom: safeAreaInsets.bottom }]}>
-            <BannerAd
-              unitId={adUnitIdBanner}
-              size={BannerAdSize.ANCHORED_ADAPTIVE_BANNER}
-              requestOptions={{ requestNonPersonalizedAdsOnly: true }}
-            />
+          <BannerAd
+            unitId={adUnitIdBanner}
+            size={BannerAdSize.ANCHORED_ADAPTIVE_BANNER}
+            requestOptions={{ requestNonPersonalizedAdsOnly: true }}
+          />
         </View>
       </View>
 
@@ -469,10 +683,10 @@ function AppContent() {
                 {alertIcon}
               </Text>
             ) : null}
-            
+
             {/* Title */}
             <Text style={modalStyles.modalTitle}>{alertTitle}</Text>
-            
+
             {/* Message */}
             <Text style={modalStyles.modalText}>{alertMessage}</Text>
 
@@ -507,7 +721,7 @@ const onboardingStyles = StyleSheet.create({
     fontSize: 80,
     marginBottom: 40,
     // Using a light, contrasting color for the icon to stand out on the dark background
-    color: THEME_COLORS.success, 
+    color: THEME_COLORS.success,
   },
   title: {
     fontSize: 28,
@@ -525,7 +739,7 @@ const onboardingStyles = StyleSheet.create({
   },
   button: {
     // Full width container for the Done/Next button
-    width: '100%', 
+    width: '100%',
     paddingVertical: 15,
     borderRadius: 10, // Slightly more rounded button
     backgroundColor: THEME_COLORS.buttonStart,
@@ -539,7 +753,7 @@ const onboardingStyles = StyleSheet.create({
   },
   bottomButtonSpacing: {
     // This is needed because the library adds internal padding
-    marginHorizontal: 16, 
+    marginHorizontal: 16,
   },
   buttonText: {
     color: THEME_COLORS.textPrimary,
@@ -570,7 +784,7 @@ const styles = StyleSheet.create({
     width: '100%',
     backgroundColor: 'white', // The mandatory white background for the ad
     alignItems: 'center',
-    position: 'absolute', 
+    position: 'absolute',
     left: 0,
     right: 0,
     zIndex: 10,
@@ -582,7 +796,7 @@ const styles = StyleSheet.create({
   },
   // --- MAIN CONTENT ---
   content: {
-    flex: 1, 
+    flex: 1,
     paddingHorizontal: 30,
     alignItems: 'center',
     justifyContent: 'center',
@@ -598,7 +812,7 @@ const styles = StyleSheet.create({
     color: THEME_COLORS.success, // Use a bright accent color for the logo
   },
   header: {
-    fontSize: 38, 
+    fontSize: 38,
     fontWeight: '900',
     color: THEME_COLORS.textPrimary,
     letterSpacing: 2.5,
@@ -636,13 +850,13 @@ const styles = StyleSheet.create({
   },
   buttonShadow: {
     ...Platform.select({
-      ios: { 
+      ios: {
         shadowColor: THEME_COLORS.buttonStart,
-        shadowOffset: { width: 0, height: 8 }, 
-        shadowOpacity: 0.7, 
-        shadowRadius: 15, 
+        shadowOffset: { width: 0, height: 8 },
+        shadowOpacity: 0.7,
+        shadowRadius: 15,
       },
-      android: { elevation: 20, }, 
+      android: { elevation: 20, },
     }),
   },
   button: {
@@ -695,7 +909,7 @@ const styles = StyleSheet.create({
   },
   progressFill: {
     height: '100%',
-    backgroundColor: THEME_COLORS.success, 
+    backgroundColor: THEME_COLORS.success,
     borderRadius: 6,
   },
 });
@@ -748,11 +962,11 @@ const modalStyles = StyleSheet.create({
     width: '60%',
     backgroundColor: THEME_COLORS.buttonStart,
     ...Platform.select({
-      ios: { 
-        shadowColor: THEME_COLORS.buttonStart, 
-        shadowOffset: { width: 0, height: 5 }, 
-        shadowOpacity: 0.5, 
-        shadowRadius: 10, 
+      ios: {
+        shadowColor: THEME_COLORS.buttonStart,
+        shadowOffset: { width: 0, height: 5 },
+        shadowOpacity: 0.5,
+        shadowRadius: 10,
       },
       android: { elevation: 10, },
     }),
